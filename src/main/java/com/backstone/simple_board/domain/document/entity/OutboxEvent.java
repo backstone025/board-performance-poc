@@ -45,4 +45,15 @@ public class OutboxEvent {
     private LocalDateTime processedAt;      // 메시지 처리 시간
 
     private LocalDateTime failedAt;         // 마지막 실패 시간
+
+    public static OutboxEvent create(String messageId, String messageType, String payload){
+        OutboxEvent outboxEvent = new OutboxEvent();
+        outboxEvent.messageId = messageId;
+        outboxEvent.messageType = messageType;
+        outboxEvent.payload = payload;
+        outboxEvent.status = OutboxStatus.WAITING;
+        outboxEvent.failCount = 0;
+        outboxEvent.occurredAt = LocalDateTime.now();
+        return outboxEvent;
+    }
 }
