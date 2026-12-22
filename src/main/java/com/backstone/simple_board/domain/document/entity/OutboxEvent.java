@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
 @Table(
         name = "outbox_event",
         indexes = {
-                @Index(name = "idx_outbox_status_id", columnList = "status, id")
+                @Index(name = "idx_outbox_status_id", columnList = "status, id")    // 복합 인덱스 추가
         }
 )
 @Getter
