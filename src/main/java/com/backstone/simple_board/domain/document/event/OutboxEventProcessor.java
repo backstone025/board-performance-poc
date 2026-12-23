@@ -1,8 +1,8 @@
-package com.backstone.simple_board.domain.document.service;
+package com.backstone.simple_board.domain.document.event;
 
 import com.backstone.simple_board.domain.document.entity.OutboxEvent;
-import com.backstone.simple_board.domain.document.event.DocumentCreatedEvent;
 import com.backstone.simple_board.domain.document.repository.OutboxEventRepository;
+import com.backstone.simple_board.domain.document.service.DocumentStreamProducer;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class OutboxMessageRelay {
+public class OutboxEventProcessor {
     private final OutboxEventRepository outboxEventRepository;
     private final DocumentStreamProducer streamProducer;
     private final ObjectMapper objectMapper;
