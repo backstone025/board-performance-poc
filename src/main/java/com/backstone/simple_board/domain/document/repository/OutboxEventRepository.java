@@ -8,5 +8,5 @@ import java.util.List;
 
 public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long> {
     // WAITING 상태의 이벤트 저장 순서대로 최대 100건 조회
-    List<OutboxEvent> findTop100ByStatusOrderByIdDesc(OutboxStatus status);
+    List<OutboxEvent> findTop100ByStatusOrderByIdAsc(OutboxStatus status);
 }

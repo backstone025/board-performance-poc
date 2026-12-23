@@ -56,4 +56,12 @@ public class OutboxEvent {
         outboxEvent.occurredAt = LocalDateTime.now();
         return outboxEvent;
     }
+
+    public void markDone(){
+        this.status = OutboxStatus.DONE;
+    }
+
+    public void markFailed(){
+        this.status = OutboxStatus.FAILED;
+    }
 }
