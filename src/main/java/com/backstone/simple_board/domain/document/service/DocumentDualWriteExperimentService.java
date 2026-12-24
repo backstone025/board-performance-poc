@@ -1,13 +1,17 @@
 package com.backstone.simple_board.domain.document.service;
 
 import com.backstone.simple_board.domain.document.entity.Document;
+import com.backstone.simple_board.domain.document.entity.OutboxEvent;
 import com.backstone.simple_board.domain.document.event.DocumentCreatedEvent;
 import com.backstone.simple_board.domain.document.repository.DocumentRepository;
+import com.backstone.simple_board.domain.document.repository.OutboxEventRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
 
@@ -18,6 +22,8 @@ public class DocumentDualWriteExperimentService {
     private final DocumentRepository documentRepository;
     private final DocumentStreamProducer streamProducer;
     private final ApplicationEventPublisher eventPublisher;
+    private final OutboxEventRepository outboxEventRepository;
+    private final ObjectMapper objectMapper;
 
     /**
      * [Case B-1] 유령 이벤트 발생(Phantom Event)
@@ -92,6 +98,34 @@ public class DocumentDualWriteExperimentService {
 
         DocumentCreatedEvent event = DocumentCreatedEvent.of(saved.getId(), saved.getTitle(), LocalDateTime.now().toString());
         eventPublisher.publishEvent(event);
+
+        return saved.getId();
+    }
+
+    /**
+     * [transaction outbox pattern]: Document와 OutboxEvent 동시 저장
+     */
+    @Transactional
+    public Long createWithOutbox(String title, String content, boolean simulateRollback){
+        // 1. Document 생성 및 저장
+        Document saved = documentRepository.save(Document.create(title, content));
+        // 2. event 생성
+        DocumentCreatedEvent event = DocumentCreatedEvent.of(
+                saved.getId(), saved.getTitle(), LocalDateTime.now().toString()
+        );
+
+        // 3. event 직렬화
+        String payload = objectMapper.writeValueAsString(event);
+
+        // 4. outbox event 생성 및 저장
+        OutboxEvent outboxEvent = OutboxEvent.create(event.eventId() , "DOCUMENT_CREATED", payload);
+        outboxEventRepository.save(outboxEvent);
+        log.info("[Outbox] Document 및 OutboxEvent(WAITING) 동시 저장 완료: DocumentId: {}, MessageId: {}", saved.getId(), outboxEvent.getMessageId());
+
+        // 트랜잭션 롤백 유도
+        if (simulateRollback) {
+            throw new IllegalStateException("[Test A] Outbox 동시 롤백 검증용 예외 발생");
+        }
 
         return saved.getId();
     }
