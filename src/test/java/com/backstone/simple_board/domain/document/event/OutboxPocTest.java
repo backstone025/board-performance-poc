@@ -1,5 +1,7 @@
 package com.backstone.simple_board.domain.document.event;
 
+import com.backstone.simple_board.domain.document.entity.OutboxEvent;
+import com.backstone.simple_board.domain.document.entity.OutboxStatus;
 import com.backstone.simple_board.domain.document.repository.DocumentRepository;
 import com.backstone.simple_board.domain.document.repository.OutboxEventRepository;
 import com.backstone.simple_board.domain.document.service.DocumentDualWriteExperimentService;
@@ -16,6 +18,8 @@ import org.springframework.data.redis.connection.stream.PendingMessage;
 import org.springframework.data.redis.connection.stream.PendingMessages;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.ActiveProfiles;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -52,7 +56,7 @@ class OutboxPocTest {
         PendingMessages pending = redisTemplate.opsForStream()
                 .pending(RedisStreamConfig.STREAM_KEY, RedisStreamConfig.CONSUMER_GROUP, Range.unbounded(), 100);
 
-        for(PendingMessage message : pending) {
+        for (PendingMessage message : pending) {
             redisTemplate.opsForStream().acknowledge(
                     RedisStreamConfig.STREAM_KEY,
                     RedisStreamConfig.CONSUMER_GROUP,
@@ -93,6 +97,58 @@ class OutboxPocTest {
         assertThat(outboxEventCount).isEqualTo(0L);
         assertThat(streamSize).isEqualTo(0L);
         assertThat(notifiedCount).isEqualTo(0L);
+    }
+
+    @Test
+    @DisplayName("[Test B] 브로커 장애 시 OutboxEvent 보존 후, 복구 시 자동 재발행 및 DONE 전환")
+    void verifyBrokerFailureRecoveryAndRelay() throws InterruptedException {
+        // given: Redis 장애 주입
+        outboxEventProcessor.getSimulateBrokerFailure().set(true);
+
+        // [1] when: DB 커밋은 정상 완료
+        Long documentId = experimentService.createWithOutbox("복구 테스트 게시글", "글 내용입니다.", false);
+        OutboxEvent failedPost = outboxEventRepository.findAll().getFirst();
+        log.info("[Test B 장애 이전] status: {}, failCount: {}, failedAt: {}, processedAt: {}",
+                failedPost.getStatus(),
+                failedPost.getFailCount(),
+                failedPost.getFailedAt(),
+                failedPost.getProcessedAt());
+        Thread.sleep(1500);     // 1차 폴링 주기가 장애 상태에서 실행하도록 대기
+
+        // [1] then: 장애 중에는 유실되지 않고 WAITING 상태 유지, failureCount 증가, failedAt 기록 확인
+        List<OutboxEvent> all = outboxEventRepository.findAll();
+        log.info("[Test B 장애 이후] 전체 Outbox 개수: {}", all.size());
+        OutboxEvent failedOnce = all.getFirst();
+
+        log.info("[Test B 장애 이후] eventId: {}, status: {}, failCount: {}, failedAt: {}, processedAt: {}",
+                failedOnce.getId(),
+                failedOnce.getStatus(),
+                failedOnce.getFailCount(),
+                failedOnce.getFailedAt(),
+                failedOnce.getProcessedAt());
+
+        assertThat(failedOnce.getStatus()).isEqualTo(OutboxStatus.WAITING);
+        assertThat(failedOnce.getFailCount()).isGreaterThan(0);
+        assertThat(failedOnce.getFailedAt()).isNotNull();
+        assertThat(streamConsumer.getProcessedCounter().get()).isEqualTo(0);
+
+        // [2] when: 브로커 장애 복구 후 다음 폴링 주기 대기
+        outboxEventProcessor.getSimulateBrokerFailure().set(false);
+        Thread.sleep(2000);
+
+        // [2] then: 자동 재발행 성공 -> DONE 갱신, processedAt 기록, 최종 알림 1건 발송 확인
+        OutboxEvent doneEvent = outboxEventRepository.findAll().getFirst();
+        int notifiedCount = streamConsumer.getProcessedCounter().get();
+        log.info("[Test B 복구 이후] documentId: {}, status: {}, failCount: {}, processedAt: {}, 알림 발송 횟수: {}",
+                documentId,
+                doneEvent.getStatus(),
+                doneEvent.getFailCount(),
+                doneEvent.getProcessedAt(),
+                notifiedCount);
+
+        assertThat(doneEvent.getStatus()).isEqualTo(OutboxStatus.DONE);
+        assertThat(doneEvent.getProcessedAt()).isNotNull();
+        assertThat(notifiedCount).isEqualTo(1);
     }
 
 }
