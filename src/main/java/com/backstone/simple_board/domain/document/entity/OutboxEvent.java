@@ -3,6 +3,8 @@ package com.backstone.simple_board.domain.document.entity;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDateTime;
 
@@ -33,7 +35,8 @@ public class OutboxEvent {
     private String payload;                 // JSON 직렬화된 이벤트 본문
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 20)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(nullable = false, length = 20, columnDefinition = "VARCHAR(20)")
     private OutboxStatus status;            // 이벤트 처리 상태(WAITING, DONE, FAILED)
 
     @Column(nullable = false)
@@ -59,9 +62,17 @@ public class OutboxEvent {
 
     public void markDone(){
         this.status = OutboxStatus.DONE;
+        this.processedAt = LocalDateTime.now();
     }
 
+    /**
+     * 최대 재시도 횟수(3회) 도달했을 경우에만 FAILED로 전환(그전까지 WAITING 유지)
+     */
     public void markFailed(){
-        this.status = OutboxStatus.FAILED;
+        this.failCount++;
+        this.failedAt = LocalDateTime.now();
+        if(this.failCount >= MAX_FAIL_COUNT){
+            this.status = OutboxStatus.FAILED;
+        }
     }
 }

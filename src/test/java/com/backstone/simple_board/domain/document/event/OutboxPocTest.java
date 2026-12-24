@@ -99,6 +99,24 @@ class OutboxPocTest {
         assertThat(notifiedCount).isEqualTo(0L);
     }
 
+    /**
+     * 2026.12.24
+     * <br/>
+     * [Test B] 트러블슈팅 정리
+     * <br/>
+     * 1. markFailed() 상태 전이 및 processedAt 갱신 누락
+     * - 기존: 단 1회 실패 시 바로 FAILED로 전환되어 재시도 대상에서 제외되었고, markDone() 시 processedAt 미기록.
+     * - 해결: MAX_FAIL_COUNT(3회) 미만에서는 WAITING 상태를 유지하며 failCount 증가/failedAt 기록, 성공 시 processedAt 기록.
+     * <br/>
+     * 2. MySQL ENUM과 Hibernate 바인딩 타입 불일치
+     * - 기존: MySQL status 컬럼이 enum('DONE','FAILED','WAITING')으로 생성되어 Hibernate가 Types#ENUM으로 바인딩.
+     * - 해결: @JdbcTypeCode(SqlTypes.VARCHAR)와 columnDefinition = "VARCHAR(20)" 명시 및 ALTER TABLE로 스키마 통일.
+     * <br/>
+     * 3. Docker 앱 컨테이너(app1, app2)와 테스트 환경의 DB 공유로 인한 이벤트 선점
+     * - 현상: 테스트 JVM에서 장애 플래그(simulateBrokerFailure)를 켰음에도 processedAt이 찍힌 채 DONE으로 즉시 전환.
+     * - 원인: 동일 MySQL(3307)을 바라보는 simple-board-app-1, app-2의 @Scheduled 릴레이가 WAITING 이벤트를 먼저 폴링해 처리.
+     * - 해결: 로컬 테스트 시 앱 컨테이너 중지(docker stop)로 격리. (추후 멀티 인스턴스 환경에서는 FOR UPDATE SKIP LOCKED 등으로 방어 필요)
+     */
     @Test
     @DisplayName("[Test B] 브로커 장애 시 OutboxEvent 보존 후, 복구 시 자동 재발행 및 DONE 전환")
     void verifyBrokerFailureRecoveryAndRelay() throws InterruptedException {
