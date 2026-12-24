@@ -169,4 +169,41 @@ class OutboxPocTest {
         assertThat(notifiedCount).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("[Test C] 릴레이 중복 발행 시 컨슈머 SETNX(set if not exist) 멱등성 방어로 최종 알림 1건 유지")
+    void verifyConsumerIdempotencyOnDuplicateRelay() throws InterruptedException {
+        // given: XADD 성공 직후 markDone() 실패(DB 갱신 장애) 주입
+        outboxEventProcessor.getSimulateMarkDoneFailure().set(true);
+
+        // [1] when: 게시글 저장 및 1차 폴링 대기(XADD 성공 -> 컨슈머 1차 처리 -> markDone 실패로 WAITING 유지)
+        Long documentId = experimentService.createWithOutbox("멱등성 테스트 계시글", "글 내용 입니다.", false);
+        Thread.sleep(1500);
+
+        // [1] then: XADD 성공했으나, DB는 아직 WAITING 유지, failCount 증가, 컨슈머 알림은 이미 1건 발송됨
+        OutboxEvent waitingEvent = outboxEventRepository.findAll().getFirst();
+        log.info("[Test C 1차 실패 이후] status: {}, failCount: {}, processedAt: {}, 알림 발송 횟수: {}",
+                waitingEvent.getStatus(),
+                waitingEvent.getFailCount(),
+                waitingEvent.getProcessedAt(),
+                streamConsumer.getProcessedCounter().get());
+
+        // [2] when: DB 장애 복구 후 다음 폴링 주기 대기(동일 messageId로 2차 XADD 중복 발행)
+        outboxEventProcessor.getSimulateMarkDoneFailure().set(false);
+        Thread.sleep(2000);
+
+        // [2] then: Outbox는 DONE으로 정상 갱신, failCount 유지, 컨슈머 멱등성 방어로 최종 알림은 여전히 1건
+        OutboxEvent doneEvent = outboxEventRepository.findAll().getFirst();
+        int notifiedCount = streamConsumer.getProcessedCounter().get();
+        log.info("[Test C 복구 이후] documentId: {}, status: {}, failcount: {}, processedAt: {}, 최종 알림 발송 횟수: {}",
+                documentId,
+                doneEvent.getStatus(),
+                doneEvent.getFailCount(),
+                doneEvent.getProcessedAt(),
+                notifiedCount);
+
+        assertThat(doneEvent.getStatus()).isEqualTo(OutboxStatus.DONE);
+        assertThat(doneEvent.getProcessedAt()).isNotNull();
+        assertThat(notifiedCount).isEqualTo(1);
+    }
+
 }
