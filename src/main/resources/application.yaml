@@ -20,3 +20,7 @@ management:
       application: ${spring.application.name}
     enable:
       cache: true
+
+outbox:
+  relay:
+    enabled: false

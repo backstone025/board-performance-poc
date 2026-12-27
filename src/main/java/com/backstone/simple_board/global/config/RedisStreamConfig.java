@@ -21,7 +21,7 @@ import java.time.Duration;
 @RequiredArgsConstructor
 public class RedisStreamConfig {
 
-    public static final String STREAM_KEY = "stream:document-created";
+    public static final String STREAM_KEY = "simple-board.simple_board.outbox_event";
     public static final String CONSUMER_GROUP = "notification-group";
     public static final String CONSUMER_NAME = "consumer-1";
 
