@@ -9,6 +9,8 @@ import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.stream.StreamListener;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -25,27 +27,63 @@ public class NotificationStreamConsumer implements StreamListener<String, MapRec
 
     @Getter
     private final AtomicInteger processedCounter = new AtomicInteger(0);
+
     private final StringRedisTemplate redisTemplate;
+
+    private final ObjectMapper objectMapper;
 
     @Override
     public void onMessage(MapRecord<String, String, String> message) {
-        DocumentCreatedEvent event = DocumentCreatedEvent.fromMap(message.getValue());
-        log.info("[Stream Consumer] 메시지 수신 Message: {}, RecordId: {}, EventId: {}, DocumentId: {}",
-                Thread.currentThread().getName(), message.getId(), event.eventId(), event.documentId());
+        String eventId;
+        long documentId;
+        String title;
+        long latencyMs;
+
+        try{
+            // Debezium은 Map의 첫 번째 entry value에 이벤트 JSON 문자열을 넣어서 보낸다.
+            String rawJson = message.getValue().values().iterator().next();
+            JsonNode root = objectMapper.readTree(rawJson);
+
+            // op가 c(생성) 혹은 r(snapshot)일 때만 처리한다.(u, d는 무시 -> XACK)
+            String op = root.path("op").asText();
+            if(!"c".equals(op) && !"r".equals(op)){
+                log.debug("[Stream Consumer 스킵] 지원하지 않는 op: {}, RecordId: {}", op, message.getId());
+                acknowledge(message);
+                return;
+            }
+
+            JsonNode after = root.path("after");
+            eventId = after.path("message_id").asText();
+
+            // occurred_at(μs) -> ms로 변환하여 Source-to-target Latency 계산
+            long occurredAtMs = after.path("occurred_at").asLong() / 1000;
+            latencyMs = System.currentTimeMillis() - occurredAtMs;
+
+            // payload 컬럼 자체가 JSON 문자열 -> 파싱
+            JsonNode payloadNode = objectMapper.readTree(after.path("payload").asText());
+            documentId = payloadNode.path("documentId").asLong();
+            title = payloadNode.path("title").asText();
+        } catch (Exception e){
+            log.error("[Stream Consumer 파싱 실패] RecordId: {}, Raw: {}", message.getId(), message.getValue(), e);
+            acknowledge(message);
+            return;
+        }
+        log.info("[Stream Consumer] 메시지 수신 Message: {}, RecordId: {}, EventId: {}, DocumentId: {}, Latency: {}ms",
+                Thread.currentThread().getName(), message.getId(), eventId, documentId, latencyMs);
 
         // 컨슈머 장애 시뮬레이션: 예외 발생 시 XACK 호출하지 않아 PEL에 잔류
         if (simulateFailure.get()) {
             log.error("[Stream Consumer 장애 발생] XACK 미처리 상태로 작업 중단. RecordId: {}, EventId: {}",
-                    message.getId(), event.eventId());
+                    message.getId(), eventId);
             throw new IllegalStateException("컨슈머 알림 처리 중 일시 장애 발생");
         }
 
         // 멱등성 검증: SETNX(sendIfAbsent)로 이미 처리된 eventId인지 확인
-        String idempotencyKey = IDEMPOTENCY_KEY_PREFIX + event.eventId();
+        String idempotencyKey = IDEMPOTENCY_KEY_PREFIX + eventId;
         Boolean isFirstProcess = redisTemplate.opsForValue()
                 .setIfAbsent(idempotencyKey, "PROCESSED", Duration.ofHours(24));
         if (Boolean.FALSE.equals(isFirstProcess)) {
-            log.warn("[Stream Consumer 중복 감지] 이미 처리된 이벤트이므로 실제 발송 생략 후 XACK. EventId: {}", event.eventId());
+            log.warn("[Stream Consumer 중복 감지] 이미 처리된 이벤트이므로 실제 발송 생략 후 XACK. EventId: {}", eventId);
             acknowledge(message);
             return;
         }
@@ -53,7 +91,7 @@ public class NotificationStreamConsumer implements StreamListener<String, MapRec
         // 실제 알림 발송
         processedCounter.incrementAndGet();
         log.info("[Stream Consumer 알림 발송 완료] DocumentId: {}, Title: {}, 누적 처리 건수: {}",
-                event.documentId(), event.title(), processedCounter.get());
+                documentId, title, processedCounter.get());
 
         acknowledge(message);
     }
