@@ -5,6 +5,8 @@ import com.backstone.simple_board.domain.document.entity.OutboxStatus;
 import com.backstone.simple_board.domain.document.repository.OutboxEventRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperties;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -13,6 +15,7 @@ import java.util.List;
 @Slf4j
 @Component
 @RequiredArgsConstructor
+@ConditionalOnProperty(name = "outbox.relay.enabled", havingValue = "true", matchIfMissing = false)
 public class OutboxMessageRelay {
     private final OutboxEventRepository outboxEventRepository;
     private final OutboxEventProcessor outboxEventProcessor;

@@ -5,6 +5,8 @@ src/main/resources/application-test.yaml
 !gradle/wrapper/gradle-wrapper.jar
 !**/src/main/**/build/
 !**/src/test/**/build/
+.env
+debezium/data
 
 ### STS ###
 .apt_generated

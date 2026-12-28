@@ -18,13 +18,37 @@ services:
       retries: 10
     networks:
       - app-network
+    command:
+      - --server-id=1
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --binlog-row-image=FULL
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+
+  debezium:
+    image: quay.io/debezium/server:2.7
+    container_name: simple-board-debezium
+    environment:
+      DEBEZIUM_DB_USER: ${DEBEZIUM_DB_USER}
+      DEBEZIUM_DB_PASSWORD: ${DEBEZIUM_DB_PASSWORD}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    volumes:
+      - ./debezium/application.properties:/debezium/conf/application.properties:ro
+      - ./debezium/data:/debezium/data
+    networks:
+      - app-network
 
   redis:
     image: redis:7.0-alpine
     container_name: simple-board-redis
     ports:
       - "6379:6379"
-    command: redis-server --maxmemory 16mb --maxmemory-policy allkeys-lru
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
     networks:
       - app-network
 
